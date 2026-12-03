@@ -23,6 +23,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	supabasev1alpha1 "github.com/GuionAI/cloudnative-supabase/api/v1alpha1"
 	"github.com/GuionAI/cloudnative-supabase/internal/resources/cnpg"
@@ -71,6 +72,9 @@ func BuildRestDeployment(project *supabasev1alpha1.SupabaseProject, secretNames 
 		corev1.EnvVar{Name: "PGRST_DB_ANON_ROLE", Value: "anon"},
 		corev1.EnvVar{Name: "PGRST_DB_USE_LEGACY_GUCS", Value: "false"},
 		corev1.EnvVar{Name: "PGRST_APP_SETTINGS_JWT_EXP", Value: fmt.Sprintf("%d", common.GetAccessTokenExpiration(project))},
+		// The admin server also exposes schema cache and metrics endpoints.
+		corev1.EnvVar{Name: "PGRST_ADMIN_SERVER_HOST", Value: "127.0.0.1"},
+		corev1.EnvVar{Name: "PGRST_ADMIN_SERVER_PORT", Value: "3001"},
 
 		// Database credentials
 		corev1.EnvVar{
@@ -118,6 +122,11 @@ func BuildRestDeployment(project *supabasev1alpha1.SupabaseProject, secretNames 
 		},
 	)
 
+	liveness := BuildLivenessProbe("/", RestPort)
+	liveness.ProbeHandler = corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(RestPort)}}
+	readiness := BuildReadinessProbe("/", RestPort)
+	readiness.ProbeHandler = corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"postgrest", "--ready"}}}
+
 	deployment := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        name,
@@ -152,8 +161,8 @@ func BuildRestDeployment(project *supabasev1alpha1.SupabaseProject, secretNames 
 									Protocol:      corev1.ProtocolTCP,
 								},
 							},
-							LivenessProbe:  BuildLivenessProbe("/", RestPort),
-							ReadinessProbe: BuildReadinessProbe("/", RestPort),
+							LivenessProbe:  liveness,
+							ReadinessProbe: readiness,
 							Resources:      spec.Resources,
 						},
 					},
